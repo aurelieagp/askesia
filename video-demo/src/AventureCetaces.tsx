@@ -18,7 +18,7 @@ const BLEU = '#3B85E6';
 const OCEAN = '#0A2342';
 
 const S = 90; // 3 s par scène
-export const AVENTURE_DURATION = 345; // 11,5 s
+export const AVENTURE_DURATION = 450; // 15 s
 
 // Cercle en % de l'écran du téléphone. La capture ne montre pas de date : il entoure le dernier post (1re case de la grille).
 const DATE_CIRCLE = {x: 17, y: 77, w: 31, h: 22};
@@ -158,6 +158,37 @@ const End = () => {
   );
 };
 
+// 5. Cadeau : mini audit offert
+const Gift = () => {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const pop = spring({frame: frame - 4, fps, config: {damping: 8}});
+  const badge = spring({frame: frame - 40, fps, config: {damping: 9}});
+  const cta = useSpring(55, 14);
+  const bar = (w: number) => <div style={{height: 18, width: `${w}%`, borderRadius: 9, background: 'rgba(119,85,55,.22)'}} />;
+  return (
+    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 50}}>
+      <SlideUp delay={14} rotate={-1.5}>
+        <div style={{position: 'relative', width: 820, background: CREME, borderRadius: 44, boxShadow: '0 40px 90px rgba(0,0,0,.45)', fontFamily: SANS, color: NOIR}}>
+          <span style={{position: 'absolute', top: -105, right: -35, fontSize: 125, transform: `scale(${pop}) rotate(${(1 - pop) * -30 + 8}deg)`}}>🎁</span>
+          <div style={{background: BRUN, color: CREME, padding: '34px 46px', fontSize: 27, fontWeight: 800, letterSpacing: 3, borderRadius: '44px 44px 0 0'}}>MINI AUDIT DE COMMUNICATION</div>
+          <div style={{padding: 46, display: 'flex', flexDirection: 'column', gap: 22}}>
+            <div style={{fontSize: 24, letterSpacing: 4, color: BRUN, fontWeight: 700}}>PRÉPARÉ POUR</div>
+            <div style={{fontFamily: SERIF, fontSize: 64, fontWeight: 700, marginBottom: 10}}>Aventure Cétacés</div>
+            {bar(92)}{bar(78)}{bar(85)}{bar(60)}
+            <div style={{alignSelf: 'flex-start', marginTop: 16, transform: `scale(${badge})`, transformOrigin: 'left center', background: OR, fontWeight: 800, fontSize: 32, letterSpacing: 2, padding: '16px 34px', borderRadius: 40}}>
+              GRATUIT · SANS ENGAGEMENT
+            </div>
+          </div>
+        </div>
+      </SlideUp>
+      <div style={{opacity: cta, transform: `translateY(${(1 - cta) * 30}px)`, fontFamily: SANS, fontWeight: 700, fontSize: 40, color: CREME, textAlign: 'center'}}>
+        Répondez <span style={{color: OR}}>« AUDIT »</span> et je vous l'envoie
+      </div>
+    </div>
+  );
+};
+
 export const AventureCetaces = () => {
   const frame = useCurrentFrame();
   // Scène 1 aux couleurs d'Aventure Cétacés, glissement pendant la scène 2, puis Auré'Visuals
@@ -182,8 +213,11 @@ export const AventureCetaces = () => {
       <Sequence from={S * 2} durationInFrames={S}>
         <Scene title={<Words text="La saison commence en *janvier*" size={104} {...w} />} gap={70}><ReelConcept /></Scene>
       </Sequence>
-      <Sequence from={S * 3}>
+      <Sequence from={S * 3} durationInFrames={75}>
         <End />
+      </Sequence>
+      <Sequence from={S * 3 + 75}>
+        <Scene title={<Words text="J'ai un *cadeau* pour vous" {...w} />} gap={130}><Gift /></Scene>
       </Sequence>
     </AbsoluteFill>
   );
