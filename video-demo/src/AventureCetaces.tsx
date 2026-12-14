@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Img, Sequence, getStaticFiles, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Img, Sequence, getStaticFiles, interpolate, interpolateColors, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import '@fontsource/montserrat/500.css';
 import '@fontsource/montserrat/700.css';
 import '@fontsource/montserrat/800.css';
@@ -13,11 +13,15 @@ const OR_FONCE = '#CE9C03';
 const SERIF = "'Times New Roman', 'Liberation Serif', Tinos, serif";
 const SANS = 'Montserrat';
 
+// Couleurs d'Aventure Cétacés (relevées sur leur logo Instagram), pour le début de la vidéo
+const BLEU = '#3B85E6';
+const OCEAN = '#0A2342';
+
 const S = 90; // 3 s par scène
 export const AVENTURE_DURATION = 345; // 11,5 s
 
-// Cercle autour de la date, en % de l'écran du téléphone. À ajuster après l'aperçu.
-const DATE_CIRCLE = {x: 50, y: 30, w: 60, h: 10};
+// Cercle en % de l'écran du téléphone. La capture ne montre pas de date : il entoure le dernier post (1re case de la grille).
+const DATE_CIRCLE = {x: 17, y: 77, w: 31, h: 22};
 
 const IG_FILE = 'aventure-cetaces-ig.png';
 
@@ -28,7 +32,7 @@ const useSpring = (delay = 0, damping = 14) => {
 };
 
 // Titre mot par mot. *mot* = doré et souligné.
-const Words: React.FC<{text: string; color: string; size?: number; delay?: number}> = ({text, color, size = 120, delay = 0}) => {
+const Words: React.FC<{text: string; color: string; size?: number; delay?: number; accent?: string; underline?: string}> = ({text, color, size = 120, delay = 0, accent: accentColor = OR, underline = OR_FONCE}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const words = text.split(' ');
@@ -43,9 +47,9 @@ const Words: React.FC<{text: string; color: string; size?: number; delay?: numbe
         const s = spring({frame: frame - delay - i * 5, fps, config: {damping: 15}});
         const line = interpolate(frame - delay - i * 5, [8, 22], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
         return (
-          <span key={i} style={{position: 'relative', opacity: s, transform: `translateY(${(1 - s) * 40}px)`, filter: `blur(${(1 - s) * 8}px)`, color: accent ? OR : undefined}}>
+          <span key={i} style={{position: 'relative', opacity: s, transform: `translateY(${(1 - s) * 40}px)`, filter: `blur(${(1 - s) * 8}px)`, color: accent ? accentColor : undefined}}>
             {word}
-            {accent && <span style={{position: 'absolute', left: 0, bottom: 2, height: 8, borderRadius: 8, background: OR_FONCE, width: `${line * 100}%`}} />}
+            {accent && <span style={{position: 'absolute', left: 0, bottom: 2, height: 8, borderRadius: 8, background: underline, width: `${line * 100}%`}} />}
           </span>
         );
       })}
@@ -66,7 +70,7 @@ const Scene: React.FC<{title: React.ReactNode; children?: React.ReactNode; gap?:
 );
 
 // 1. Étoiles + avis
-const Reviews = () => {
+const Reviews: React.FC<{star: string}> = ({star}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const label = useSpring(40, 14);
@@ -75,7 +79,7 @@ const Reviews = () => {
       <div style={{display: 'flex', gap: 18}}>
         {[0, 1, 2, 3, 4].map((i) => {
           const s = spring({frame: frame - 22 - i * 4, fps, config: {damping: 9}});
-          return <span key={i} style={{fontSize: 96, color: OR, transform: `scale(${s})`, display: 'inline-block'}}>★</span>;
+          return <span key={i} style={{fontSize: 96, color: star, transform: `scale(${s})`, display: 'inline-block'}}>★</span>;
         })}
       </div>
       <div style={{opacity: label, transform: `translateY(${(1 - label) * 30}px)`, fontFamily: SANS, fontWeight: 700, fontSize: 44, color: CREME}}>
@@ -86,7 +90,7 @@ const Reviews = () => {
 };
 
 // 2. Téléphone avec la capture Instagram, zoom avant léger + cercle autour de la date
-const Phone = () => {
+const Phone: React.FC<{ring: string}> = ({ring}) => {
   const frame = useCurrentFrame();
   const zoom = interpolate(frame, [0, S], [1, 1.08]);
   const draw = interpolate(frame, [40, 65], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
@@ -107,7 +111,7 @@ const Phone = () => {
               </div>
             )}
             <svg viewBox="0 0 440 860" style={{position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible'}}>
-              <ellipse cx={(c.x / 100) * 440} cy={(c.y / 100) * 860} rx={(c.w / 200) * 440} ry={(c.h / 200) * 860} fill="none" stroke={OR} strokeWidth={6} pathLength={1} strokeDasharray={1} strokeDashoffset={1 - draw} strokeLinecap="round" />
+              <ellipse cx={(c.x / 100) * 440} cy={(c.y / 100) * 860} rx={(c.w / 200) * 440} ry={(c.h / 200) * 860} fill="none" stroke={ring} strokeWidth={7} pathLength={1} strokeDasharray={1} strokeDashoffset={1 - draw} strokeLinecap="round" />
             </svg>
           </div>
         </div>
@@ -154,21 +158,33 @@ const End = () => {
   );
 };
 
-export const AventureCetaces = () => (
-  <AbsoluteFill style={{background: `radial-gradient(ellipse at 50% 30%, rgba(119,85,55,.35), transparent 70%), ${NOIR}`}}>
-    <Sequence durationInFrames={S}>
-      <Scene title={<><Words text="*Aventure Cétacés* :" color={CREME} size={150} /><Words text="les cachalots fascinent" color={CREME} size={100} delay={12} /></>} gap={90}>
-        <Reviews />
-      </Scene>
-    </Sequence>
-    <Sequence from={S} durationInFrames={S}>
-      <Scene title={<Words text="Dernier post : *novembre 2024*" color={CREME} />} gap={70}><Phone /></Scene>
-    </Sequence>
-    <Sequence from={S * 2} durationInFrames={S}>
-      <Scene title={<Words text="La saison commence en *janvier*" color={CREME} size={104} />} gap={70}><ReelConcept /></Scene>
-    </Sequence>
-    <Sequence from={S * 3}>
-      <End />
-    </Sequence>
-  </AbsoluteFill>
-);
+export const AventureCetaces = () => {
+  const frame = useCurrentFrame();
+  // Scène 1 aux couleurs d'Aventure Cétacés, glissement pendant la scène 2, puis Auré'Visuals
+  const t = [S - 10, S * 2 + 10];
+  const bg = interpolateColors(frame, t, [OCEAN, NOIR]);
+  const halo = interpolateColors(frame, t, ['rgba(59,133,230,.35)', 'rgba(119,85,55,.35)']);
+  // passer par le blanc évite la teinte grise entre bleu et or
+  const accent = interpolateColors(frame, [t[0], (t[0] + t[1]) / 2, t[1]], [BLEU, '#FFFFFF', OR]);
+  const underline = interpolateColors(frame, t, ['#FFFFFF', OR_FONCE]);
+  const text = interpolateColors(frame, t, ['#FFFFFF', CREME]);
+  const w = {color: text, accent, underline};
+  return (
+    <AbsoluteFill style={{background: `radial-gradient(ellipse at 50% 30%, ${halo}, transparent 70%), ${bg}`}}>
+      <Sequence durationInFrames={S}>
+        <Scene title={<><Words text="*Aventure Cétacés* :" size={150} {...w} /><Words text="les cachalots fascinent" size={100} delay={12} {...w} /></>} gap={90}>
+          <Reviews star={accent} />
+        </Scene>
+      </Sequence>
+      <Sequence from={S} durationInFrames={S}>
+        <Scene title={<Words text="Dernier post : *novembre 2024*" {...w} />} gap={70}><Phone ring={accent} /></Scene>
+      </Sequence>
+      <Sequence from={S * 2} durationInFrames={S}>
+        <Scene title={<Words text="La saison commence en *janvier*" size={104} {...w} />} gap={70}><ReelConcept /></Scene>
+      </Sequence>
+      <Sequence from={S * 3}>
+        <End />
+      </Sequence>
+    </AbsoluteFill>
+  );
+};
