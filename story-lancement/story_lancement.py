@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 ICI = Path(__file__).parent
 IMAGES = {  # ordre chronologique
     1: ICI / 'images/1-lever.jpg',       # lever du jour
-    2: ICI / 'images/2-scene.jpg',       # scène d'origine (pleine lumière, tête baissée)
+    2: ICI / 'images/2-scene.png',       # scène d'origine (pleine lumière), posée sur le fond #18130E
     3: ICI / 'images/3-regard.jpg',      # regard caméra
     4: ICI / 'images/4-signature.jpg',   # signature, tablette dorée
 }
@@ -41,6 +41,8 @@ F_DY = -25
 T_OUVERTURE = 0.6
 T_IMG1_FIN_FONDU = 1.0
 T_LEVER_FIN = 2.4
+T_POSE_LEVER = 1.75                   # le personnage passe de la pose 1 à la pose 2 quand la lumière l'atteint
+T_DECOR = (2.4, 4.4)                  # le décor glisse de l'image 2 à l'image 4 (écart très faible)
 T_REGARD = 2.8
 T_RETOUR = 3.6
 T_PULSE_FIN = 4.4
@@ -190,7 +192,7 @@ def preparer_scenes():
         masque_feuillage |= m
     cv2.imwrite(str(DOSSIER_MASQUES / 'feuillages.png'), masque_feuillage)
 
-    gris = cv2.cvtColor(ref.astype(np.uint8), cv2.COLOR_RGB2GRAY)
+    gris = np.max([cv2.cvtColor(im.astype(np.uint8), cv2.COLOR_RGB2GRAY) for im in imgs.values()], 0)  # toutes les poses
     perso = np.zeros((hauteur, largeur), np.uint8)
     x0, y0, x1, y1 = PERSO_ZONE
     perso[y0:y1, x0:x1] = (gris[y0:y1, x0:x1] > 45) * 255
@@ -329,10 +331,8 @@ class Story:
         return out
 
     def changement_pose(self, a, b, t, t0):
-        f = int(round((t - t0) * FPS))  # fondu de 3 images, uniquement dans le personnage
-        k = np.clip((f + 1) / 3, 0, 1)
-        m = self.geo['perso'] * k
-        return a * (1 - m) + b * m
+        k = np.clip((round((t - t0) * FPS) + 1) / 3, 0, 1)  # fondu de 3 images (appliqué ensuite dans le masque)
+        return a * (1 - k) + b * k
 
     def rebond(self, img, t):
         pas = int((T_RETOUR - T_REGARD) * FPS) // 2
@@ -353,6 +353,8 @@ class Story:
             u = lisse((t - T_IMG1_FIN_FONDU) / (T_LEVER_FIN - T_IMG1_FIN_FONDU))
             p = np.clip((u * 1.5 - self.y_norm) / 0.5, 0, 1)  # le toit s'éclaire d'abord
             p = p * p * (3 - 2 * p)
+            k = np.clip((round((t - T_POSE_LEVER) * FPS) + 1) / 3, 0, 1)  # changement de pose : 3 images, pas de morphing
+            p = p * (1 - self.geo['perso']) + k * self.geo['perso']
             img = self.scene_animee(1, t) * (1 - p) + self.scene_animee(2, t) * p
             # halo chaud derrière le toit : monte, grandit, puis se fond dans la lumière de l'image 2
             sx, sy = self.geo['soleil']
@@ -362,12 +364,19 @@ class Story:
             force = HALO_FORCE * np.sin(np.pi * u)
             img = img + (np.array(HALO_COULEUR, np.float32) - img) * halo * force * 0.5
             return img, 1.0
+        # décor (hors personnage) : glissement lent 2 -> 4 ; personnage : poses en stop-motion
+        w = lisse((t - T_DECOR[0]) / (T_DECOR[1] - T_DECOR[0]))
+        decor = self.scene_animee(2, t) * (1 - w) + self.scene_animee(4, t) * w
         if t < T_REGARD:
-            return self.scene_animee(2, t), 1.0
-        if t < T_RETOUR:
-            img = self.changement_pose(self.scene_animee(2, t), self.scene_animee(3, t), t, T_REGARD)
-            return self.rebond(img, t), 1.0
-        img = self.changement_pose(self.scene_animee(3, t), self.scene_animee(4, t), t, T_RETOUR)
+            pose = self.scene_animee(2, t)
+        elif t < T_RETOUR:
+            pose = self.changement_pose(self.scene_animee(2, t), self.scene_animee(3, t), t, T_REGARD)
+        else:
+            pose = self.changement_pose(self.scene_animee(3, t), self.scene_animee(4, t), t, T_RETOUR)
+        m = self.geo['perso']
+        img = decor * (1 - m) + pose * m
+        if T_REGARD <= t < T_RETOUR:
+            img = self.rebond(img, t)
         if t < T_PULSE_FIN:
             fen = 1 - lisse((t - (T_PULSE_FIN - 0.2)) / 0.2)
             img = img * (1 + self.geo['ecran'] * PULSE * np.sin(2 * np.pi * (t - T_RETOUR)) * fen)
