@@ -49,9 +49,11 @@ T_DECOR = (2.4, 4.4)                  # le décor glisse de l'image 2 à l'image
 T_PULSE = (4.15, 4.95)                # pulsation de la lueur de la tablette
 # Caméra 3D : léger recul + recentrage, le personnage (plus loin) bouge moins que la paillote -> parallaxe
 CAM_T = (0.6, 7.4)                    # la caméra s'arrête sur la composition exacte du flyer
-CAM_ZOOM, CAM_DX = 0.07, -24          # zoom et décalage horizontal au départ
+CAM_ZOOM, CAM_DX, CAM_DY = 0.12, -60, 20  # zoom et décalages au départ (px)
+CAM_LACET, CAM_TANGAGE = 8.0, 3.0     # angles de départ (°) : vue de côté et d'un peu plus haut, puis de face
+CAM_FOCALE = 1400                     # px ; plus petit = perspective plus marquée
 CAM_CENTRE = (540, 470)
-PARALLAXE = 0.55                      # part du mouvement appliquée au personnage
+PARALLAXE = 0.6                       # part du déplacement appliquée au personnage (plus loin que la paillote)
 RESPIRATION = (0.004, 2.6)            # amplitude (échelle verticale) et période (s)
 T_LOGO = (4.0, 6.4)
 T_BLOC1, T_BLOC2, T_TEXTE_DUREE, TEXTE_MONTEE = 6.4, 6.9, 0.4, 20
@@ -367,10 +369,16 @@ class Story:
         return self.scenes[k]
 
     def camera(self, t, part):
+        """Homographie caméra : rotation (identique pour tous les plans) + déplacement (pondéré par la profondeur)."""
         e = 1 - lisse((t - CAM_T[0]) / (CAM_T[1] - CAM_T[0]))
-        z, dx = 1 + CAM_ZOOM * e * part, CAM_DX * e * part
         cx, cy = CAM_CENTRE
-        return np.float32([[z, 0, cx - z * cx + dx], [0, z, cy - z * cy]])
+        K = np.array([[CAM_FOCALE, 0, cx], [0, CAM_FOCALE, cy], [0, 0, 1]])
+        a, b = np.radians(CAM_LACET * e), np.radians(CAM_TANGAGE * e)
+        Ry = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+        Rx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+        z, dx, dy = 1 + CAM_ZOOM * e * part, CAM_DX * e * part, CAM_DY * e * part
+        A = np.array([[z, 0, cx - z * cx + dx], [0, z, cy - z * cy + dy], [0, 0, 1]])
+        return A @ K @ Ry @ Rx @ np.linalg.inv(K)
 
     def scene(self, t):
         # décor (sans personnage) : lever de soleil puis glissement lent 2 -> 4
@@ -388,10 +396,10 @@ class Story:
         Mc = self.camera(t, PARALLAXE)
         sy = 1 + RESPIRATION[0] * np.sin(2 * np.pi * t / RESPIRATION[1])
         ya = self.geo['ancre_y']
-        Mc = compose(np.float32([[1, 0, 0], [0, sy, (1 - sy) * ya]]), Mc)
-        pose = cv2.warpAffine(self.pose(t), Mc, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        m = cv2.warpAffine(self.geo['perso'], Mc, (W, H), flags=cv2.INTER_LINEAR)[..., None]
-        decor = cv2.warpAffine(decor, self.camera(t, 1.0), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=FOND)
+        Mc = Mc @ np.array([[1, 0, 0], [0, sy, (1 - sy) * ya], [0, 0, 1]])
+        pose = cv2.warpPerspective(self.pose(t), Mc, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        m = cv2.warpPerspective(self.geo['perso'], Mc, (W, H), flags=cv2.INTER_LINEAR)[..., None]
+        decor = cv2.warpPerspective(decor, self.camera(t, 1.0), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=FOND)
         img = decor * (1 - m) + pose * m
         if T_IMG1_FIN_FONDU <= t < T_LEVER_FIN:
             # halo chaud derrière le toit : monte, grandit, puis se fond dans la lumière de l'image 2
@@ -402,7 +410,7 @@ class Story:
             img = img + (np.array(HALO_COULEUR, np.float32) - img) * halo * HALO_FORCE * np.sin(np.pi * u) * 0.5
         if T_PULSE[0] <= t < T_PULSE[1]:
             v = (t - T_PULSE[0]) / (T_PULSE[1] - T_PULSE[0])
-            e = cv2.warpAffine(self.geo['ecran'], Mc, (W, H))[..., None]
+            e = cv2.warpPerspective(self.geo['ecran'], Mc, (W, H))[..., None]
             img = img * (1 + e * PULSE * np.sin(np.pi * v) ** 2 * np.sin(2 * np.pi * (t - T_PULSE[0])))
         return img, op
 
