@@ -41,11 +41,18 @@ F_DY = -25
 T_OUVERTURE = 0.6
 T_IMG1_FIN_FONDU = 1.0
 T_LEVER_FIN = 2.4
-T_POSE_LEVER = 1.75                   # le personnage passe de la pose 1 à la pose 2 quand la lumière l'atteint
+# Mouvements du personnage : images intermédiaires calculées par flux optique (image a -> image b, début, fin)
+MORPHS = [(1, 2, 1.45, 2.25),          # la tête se lève quand la lumière l'atteint
+          (2, 3, 2.75, 3.25),          # le sourire s'élargit
+          (3, 4, 3.55, 4.15)]          # retour au dessin, la tablette s'allume
 T_DECOR = (2.4, 4.4)                  # le décor glisse de l'image 2 à l'image 4 (écart très faible)
-T_REGARD = 2.8
-T_RETOUR = 3.6
-T_PULSE_FIN = 4.4
+T_PULSE = (4.15, 4.95)                # pulsation de la lueur de la tablette
+# Caméra 3D : léger recul + recentrage, le personnage (plus loin) bouge moins que la paillote -> parallaxe
+CAM_T = (0.6, 7.4)                    # la caméra s'arrête sur la composition exacte du flyer
+CAM_ZOOM, CAM_DX = 0.07, -24          # zoom et décalage horizontal au départ
+CAM_CENTRE = (540, 470)
+PARALLAXE = 0.55                      # part du mouvement appliquée au personnage
+RESPIRATION = (0.004, 2.6)            # amplitude (échelle verticale) et période (s)
 T_LOGO = (4.0, 6.4)
 T_BLOC1, T_BLOC2, T_TEXTE_DUREE, TEXTE_MONTEE = 6.4, 6.9, 0.4, 20
 T_REFLET, T_REFLET_DUREE = 7.5, 0.7
@@ -64,8 +71,7 @@ FEUILLE_ANGLE, FEUILLE_PERIODE, FEUILLE_DEBUT = 1.5, 2.4, 1.0
 PERSO_ZONE = (560, 722, 1030, 1240)   # tête, buste, bras
 TABLETTE_ZONE = (585, 1205, 905, 1285)
 PERSO_FLOU = 12
-COMPTOIR_BAS_Y = 1595                 # ancrage du micro-rebond
-REBOND_MAX = 0.01                     # échelle verticale 1.00 -> 1.01 -> 1.00, mise à jour 1 image sur 2
+COMPTOIR_BAS_Y = 1595                 # ancrage de la respiration
 ECRAN_ZONE = (600, 1210, 880, 1268)   # écran de la tablette (lueur)
 PULSE = 0.10
 
@@ -192,7 +198,8 @@ def preparer_scenes():
         masque_feuillage |= m
     cv2.imwrite(str(DOSSIER_MASQUES / 'feuillages.png'), masque_feuillage)
 
-    gris = np.max([cv2.cvtColor(im.astype(np.uint8), cv2.COLOR_RGB2GRAY) for im in imgs.values()], 0)  # toutes les poses
+    # silhouette de toutes les poses (sauf l'image 1, dont le fond est éclairé par le soleil)
+    gris = np.max([cv2.cvtColor(imgs[k].astype(np.uint8), cv2.COLOR_RGB2GRAY) for k in (2, 3, 4)], 0)
     perso = np.zeros((hauteur, largeur), np.uint8)
     x0, y0, x1, y1 = PERSO_ZONE
     perso[y0:y1, x0:x1] = (gris[y0:y1, x0:x1] > 45) * 255
@@ -215,7 +222,7 @@ def preparer_scenes():
     cv2.imwrite(str(DOSSIER_MASQUES / 'lueur_tablette.png'), ecran)
 
     # sous-couche : feuillages effacés (bouchage) pour pouvoir les faire bouger sans fantôme
-    trou = cv2.dilate(masque_feuillage, np.ones((9, 9), np.uint8))
+    trou = cv2.dilate(masque_feuillage, np.ones((9, 9), np.uint8)) | cv2.dilate((perso > 10).astype(np.uint8) * 255, np.ones((15, 15), np.uint8))
     scenes, dessous = {}, {}
     for k, img in imgs.items():
         u8 = img.astype(np.uint8)
@@ -241,6 +248,13 @@ def preparer_scenes():
         'comptoir_y': (M @ np.array([0, COMPTOIR_Y, 1]))[1],
         'echelle': s,
     }
+    # flux optique entre poses, dans la zone du personnage
+    ys, xs = np.where(geo['perso'][..., 0] > 0.01)
+    b = (xs.min() - 20, ys.min() - 20, xs.max() + 21, ys.max() + 21)
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    gr = lambda k: cv2.cvtColor(scenes[k][b[1]:b[3], b[0]:b[2]].astype(np.uint8), cv2.COLOR_RGB2GRAY)
+    geo['flux'] = {(a, c): (dis.calc(gr(a), gr(c), None), dis.calc(gr(c), gr(a), None)) for a, c, _, _ in MORPHS}
+    geo['boite_perso'] = b
     return scenes, dessous, geo, flyer
 
 
@@ -330,57 +344,67 @@ class Story:
             out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1 - am) + pm
         return out
 
-    def changement_pose(self, a, b, t, t0):
-        k = np.clip((round((t - t0) * FPS) + 1) / 3, 0, 1)  # fondu de 3 images (appliqué ensuite dans le masque)
-        return a * (1 - k) + b * k
+    def morph(self, a, b, u):
+        """Image intermédiaire entre les poses a et b (u de 0 à 1), par déformation selon le flux optique."""
+        u = np.float32(u)
+        x0, y0, x1, y1 = self.geo['boite_perso']
+        f_ab, f_ba = self.geo['flux'][(a, b)]
+        gy, gx = np.mgrid[0:y1 - y0, 0:x1 - x0].astype(np.float32)
+        A = cv2.remap(self.scenes[a][y0:y1, x0:x1], gx + u * f_ba[..., 0], gy + u * f_ba[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        B = cv2.remap(self.scenes[b][y0:y1, x0:x1], gx + (1 - u) * f_ab[..., 0], gy + (1 - u) * f_ab[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        out = self.scenes[a].copy()
+        out[y0:y1, x0:x1] = A * (1 - u) + B * u
+        return out
 
-    def rebond(self, img, t):
-        pas = int((T_RETOUR - T_REGARD) * FPS) // 2
-        i = int((t - T_REGARD) * FPS) // 2  # une valeur toutes les 2 images
-        sy = 1 + REBOND_MAX * (1 - abs(2 * i / (pas - 1) - 1))
-        if sy <= 1.0001:
-            return img
-        ya = self.geo['ancre_y']
-        Mr = np.float32([[1, 0, 0], [0, sy, (1 - sy) * ya]])
-        haut = cv2.warpAffine(img, Mr, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        m = np.maximum(self.geo['perso'], cv2.warpAffine(self.geo['perso'], Mr, (W, H))[..., None])
-        return img * (1 - m) + haut * m
+    def pose(self, t):
+        k = MORPHS[0][0]
+        for a, b, t0, t1 in MORPHS:
+            if t < t0:
+                break
+            if t < t1:
+                return self.morph(a, b, lisse((t - t0) / (t1 - t0)))
+            k = b
+        return self.scenes[k]
+
+    def camera(self, t, part):
+        e = 1 - lisse((t - CAM_T[0]) / (CAM_T[1] - CAM_T[0]))
+        z, dx = 1 + CAM_ZOOM * e * part, CAM_DX * e * part
+        cx, cy = CAM_CENTRE
+        return np.float32([[z, 0, cx - z * cx + dx], [0, z, cy - z * cy]])
 
     def scene(self, t):
+        # décor (sans personnage) : lever de soleil puis glissement lent 2 -> 4
         if t < T_IMG1_FIN_FONDU:
-            return self.scene_animee(1, t), lisse((t - T_OUVERTURE) / (T_IMG1_FIN_FONDU - T_OUVERTURE))
-        if t < T_LEVER_FIN:
+            decor, op = self.scene_animee(1, t), lisse((t - T_OUVERTURE) / (T_IMG1_FIN_FONDU - T_OUVERTURE))
+        elif t < T_LEVER_FIN:
             u = lisse((t - T_IMG1_FIN_FONDU) / (T_LEVER_FIN - T_IMG1_FIN_FONDU))
             p = np.clip((u * 1.5 - self.y_norm) / 0.5, 0, 1)  # le toit s'éclaire d'abord
             p = p * p * (3 - 2 * p)
-            k = np.clip((round((t - T_POSE_LEVER) * FPS) + 1) / 3, 0, 1)  # changement de pose : 3 images, pas de morphing
-            p = p * (1 - self.geo['perso']) + k * self.geo['perso']
-            img = self.scene_animee(1, t) * (1 - p) + self.scene_animee(2, t) * p
-            # halo chaud derrière le toit : monte, grandit, puis se fond dans la lumière de l'image 2
-            sx, sy = self.geo['soleil']
-            sy -= HALO_MONTEE * self.geo['echelle'] * u
-            r = (180 + 260 * u) * self.geo['echelle'] / 0.64
-            halo = np.exp(-(((self.xx - sx) ** 2 + (self.yy - sy) ** 2) / (r * r)))[..., None]
-            force = HALO_FORCE * np.sin(np.pi * u)
-            img = img + (np.array(HALO_COULEUR, np.float32) - img) * halo * force * 0.5
-            return img, 1.0
-        # décor (hors personnage) : glissement lent 2 -> 4 ; personnage : poses en stop-motion
-        w = lisse((t - T_DECOR[0]) / (T_DECOR[1] - T_DECOR[0]))
-        decor = self.scene_animee(2, t) * (1 - w) + self.scene_animee(4, t) * w
-        if t < T_REGARD:
-            pose = self.scene_animee(2, t)
-        elif t < T_RETOUR:
-            pose = self.changement_pose(self.scene_animee(2, t), self.scene_animee(3, t), t, T_REGARD)
+            decor, op = self.scene_animee(1, t) * (1 - p) + self.scene_animee(2, t) * p, 1.0
         else:
-            pose = self.changement_pose(self.scene_animee(3, t), self.scene_animee(4, t), t, T_RETOUR)
-        m = self.geo['perso']
+            w = lisse((t - T_DECOR[0]) / (T_DECOR[1] - T_DECOR[0]))
+            decor, op = self.scene_animee(2, t) * (1 - w) + self.scene_animee(4, t) * w, 1.0
+        # personnage : pose animée + respiration, sur son propre plan (parallaxe)
+        Mc = self.camera(t, PARALLAXE)
+        sy = 1 + RESPIRATION[0] * np.sin(2 * np.pi * t / RESPIRATION[1])
+        ya = self.geo['ancre_y']
+        Mc = compose(np.float32([[1, 0, 0], [0, sy, (1 - sy) * ya]]), Mc)
+        pose = cv2.warpAffine(self.pose(t), Mc, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        m = cv2.warpAffine(self.geo['perso'], Mc, (W, H), flags=cv2.INTER_LINEAR)[..., None]
+        decor = cv2.warpAffine(decor, self.camera(t, 1.0), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=FOND)
         img = decor * (1 - m) + pose * m
-        if T_REGARD <= t < T_RETOUR:
-            img = self.rebond(img, t)
-        if t < T_PULSE_FIN:
-            fen = 1 - lisse((t - (T_PULSE_FIN - 0.2)) / 0.2)
-            img = img * (1 + self.geo['ecran'] * PULSE * np.sin(2 * np.pi * (t - T_RETOUR)) * fen)
-        return img, 1.0
+        if T_IMG1_FIN_FONDU <= t < T_LEVER_FIN:
+            # halo chaud derrière le toit : monte, grandit, puis se fond dans la lumière de l'image 2
+            sx, syh = self.geo['soleil']
+            syh -= HALO_MONTEE * self.geo['echelle'] * u
+            rr = (180 + 260 * u) * self.geo['echelle'] / 0.64
+            halo = np.exp(-(((self.xx - sx) ** 2 + (self.yy - syh) ** 2) / (rr * rr)))[..., None]
+            img = img + (np.array(HALO_COULEUR, np.float32) - img) * halo * HALO_FORCE * np.sin(np.pi * u) * 0.5
+        if T_PULSE[0] <= t < T_PULSE[1]:
+            v = (t - T_PULSE[0]) / (T_PULSE[1] - T_PULSE[0])
+            e = cv2.warpAffine(self.geo['ecran'], Mc, (W, H))[..., None]
+            img = img * (1 + e * PULSE * np.sin(np.pi * v) ** 2 * np.sin(2 * np.pi * (t - T_PULSE[0])))
+        return img, op
 
     def logo_visible(self, t):
         a, c, x0, x1 = self.logo
@@ -416,9 +440,9 @@ class Story:
             if t < t0:
                 continue
             k = lisse((t - t0) / T_TEXTE_DUREE)
-            dy = int(round(TEXTE_MONTEE * (1 - k)))
+            Mt = np.float32([[1, 0, 0], [0, 1, TEXTE_MONTEE * (1 - k)]])  # montée au sous-pixel
             for a, c in self.textes[bloc]:
-                a = np.roll(a, dy, axis=0) * k
+                a = cv2.warpAffine(a, Mt, (W, H), flags=cv2.INTER_LINEAR)[..., None] * k
                 out = out * (1 - a) + c * a
         if t >= T_BOUCLE[0]:
             f = lisse((t - T_BOUCLE[0]) / (T_BOUCLE[1] - T_BOUCLE[0]))
