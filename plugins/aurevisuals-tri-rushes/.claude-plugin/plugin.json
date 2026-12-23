@@ -1,0 +1,5 @@
+{
+  "name": "aurevisuals-tri-rushes",
+  "version": "0.1.0",
+  "description": "Auré'Visuals : récupère les clips déposés dans un dossier Google Drive, les découpe en plans, les classe par type de plan (face caméra, b-roll atelier, trajet, sport…) et range des copies triées avec un index dans Drive."
+}
