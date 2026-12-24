@@ -24,6 +24,7 @@ But : que chaque montage parte de plans déjà rangés et décrits. Tout se pass
 
 - `download_file_content` avec l'identifiant : le fichier arrive sur le disque (le résultat donne son chemin). Le copier dans un dossier de travail neuf, par ex. `<scratchpad>/rushes/<id>.<ext>`.
 - Lire la date de tournage : `ffprobe -v error -show_entries format_tags=creation_time:stream=width,height,duration -of json <fichier>`. Sans date, prendre `createdTime` de Drive.
+- **Limite : le connecteur Drive ne télécharge pas les fichiers de plus de 10 Mo** (environ 5 s de vidéo iPhone en 4K, 15–20 s en 1080p). Pour ceux-là, demander à Aurélie de les envoyer directement dans la conversation, ou de les exporter plus légers (1080p, ou découpés).
 - Un téléchargement refusé (trop lourd, coupé) : noter le clip comme « non traité » dans le compte rendu avec la raison, passer au suivant.
 - Lancer Python avec `-I` et garder les scripts hors du dossier des rushes.
 
